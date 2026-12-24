@@ -1,0 +1,56 @@
+// ============================================================
+// Azure Monitor / Log Analytics KQL library
+// Run each query separately in Log Analytics > Logs
+// ============================================================
+
+// 1) Failed requests in the last hour (Application Insights)
+AppRequests
+| where TimeGenerated > ago(1h)
+| where Success == false
+| summarize FailedCount = count() by Name, ResultCode
+| order by FailedCount desc
+
+// 2) Request latency p50 / p95 by operation (last 24h)
+AppRequests
+| where TimeGenerated > ago(24h)
+| summarize Requests = count(),
+            p50_ms = percentile(DurationMs, 50),
+            p95_ms = percentile(DurationMs, 95)
+  by Name
+| order by p95_ms desc
+
+// 3) Traffic + error rate trend (5-minute bins)
+AppRequests
+| where TimeGenerated > ago(6h)
+| summarize Total = count(),
+            Errors = countif(Success == false)
+  by bin(TimeGenerated, 5m)
+| extend ErrorRatePct = round(100.0 * Errors / Total, 2)
+| render timechart
+
+// 4) AKS container restarts (Container Insights)
+KubePodInventory
+| where TimeGenerated > ago(24h)
+| summarize Restarts = max(ContainerRestartCount) by Namespace, Name
+| where Restarts > 0
+| order by Restarts desc
+
+// 5) Top CPU-consuming containers (AKS)
+Perf
+| where TimeGenerated > ago(1h)
+| where ObjectName == "K8SContainer" and CounterName == "cpuUsageNanoCores"
+| summarize AvgCpu = avg(CounterValue) by InstanceName
+| top 10 by AvgCpu desc
+
+// 6) Azure Activity Log: who changed what (last 7 days)
+AzureActivity
+| where TimeGenerated > ago(7d)
+| where ActivityStatusValue == "Success"
+| project TimeGenerated, Caller, OperationNameValue, ResourceGroup, Resource
+| order by TimeGenerated desc
+
+// 7) Exceptions by type
+AppExceptions
+| where TimeGenerated > ago(24h)
+| summarize Count = count() by ExceptionType, ProblemId
+| order by Count desc
